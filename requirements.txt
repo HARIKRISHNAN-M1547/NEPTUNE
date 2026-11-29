@@ -1,0 +1,6 @@
+# NEPTUNE topside application
+PyQt6>=6.5
+
+# Only needed when running YOLO on the laptop (USE_YOLO = True in topside/main.py):
+# ultralytics
+# opencv-python
