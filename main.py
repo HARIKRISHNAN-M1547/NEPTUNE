@@ -1,16 +1,16 @@
 """
-Project NEPTUNE - Topside Control GUI v4
+Project NEPTUNE - Topside Control GUI v5
 =========================================
-Run:   pip install PyQt6      then      python neptune_gui_v4.py
+Run:   pip install PyQt6      then      python neptune_gui_v5.py
 
 Optional (only for real YOLO):   pip install ultralytics opencv-python
 
 LAYOUT
   Header       : title, mission ID + timer, clock, heartbeat, link status
-  Top strip    : depth, heading, range L/R, battery, safety status
+  Top strip    : depth, heading, range L/R (or roll/pitch), battery, safety status
   Left         : live video with HUD, YOLO boxes, laser spots, event log
   Right (tabs) : CONTROL  - drive pad, heave/pitch, power, thruster bars, payload
-                 WATER    - pH, ORP, TDS, turbidity, temperature (+ raw ADC)
+                 WATER    - pH, TDS, turbidity, temperature (+ raw ADC)
                  SENSORS  - health chips, attitude dial, compass, IMU numbers,
                             depth graph, vision info
 
@@ -37,13 +37,17 @@ CONNECTING REAL DATA (later, after the socket step)
 PACKET FORMAT (any group / key may be missing)
   {
    "imu":      {"roll","pitch","yaw","ax","ay","az","gx","gy","gz"},   deg, g, deg/s
-   "depth":    {"depth_m","pressure_mbar"},
-   "range":    {"left_m","right_m"},
-   "water":    {"ph","orp_mv","tds_ppm","turbidity_ntu","temp_c",
-                "raw": {"ph","orp","tds","turb"}},                    raw ADC counts
-   "thrusters":{"port","stbd","fore","aft"},                          -100..100 %
+   "depth":    {"depth_m","pressure_kpa","volts"},   0-20 m transducer, 0.5-4.5 V
+   "range":    {"left_m","right_m"},                 only if HAS_ULTRASONIC
+   "water":    {"ph","tds_ppm","turbidity_ntu","temp_c",
+                "raw": {"ph","tds","turb"}},                          raw ADC counts
+   "thrusters":{"t1","t2","t3","t4","t5","t6"},                       -100..100 %
    "battery":  {"v"},                                                 optional
+   "slam":     {"state","x","y","z"},                                 ORB-SLAM3 pose, m
   }
+
+DEPTH SENSOR: 0.2 MPa transducer, 0.5-4.5 V = 0-20 m (gauge, zero it at the
+surface). If your firmware sends only volts, use volts_to_depth_m(volts).
 """
 
 import math
@@ -100,18 +104,31 @@ DET_COOLDOWN_S = 3.0        # min gap between logged detection events
 DB_PATH = "neptune_log.db"
 SNAP_DIR = "neptune_snapshots"
 
+# Hardware switches - set to match the vehicle you actually build.
+# (Ultrasonic, lasers and payload are NOT in the current component list.)
+HAS_ULTRASONIC = False      # JSN-SR04T range sensors  -> range tiles + wall alarm
+HAS_LASERS = False          # two laser spots          -> crack length scale
+HAS_PAYLOAD = False         # servo / linear actuator  -> payload controls
+MODEL_NAME = "YOLOv9"       # runs on the Raspberry Pi 5
+THRUSTER_NAMES = ["T1", "T2", "T3", "T4", "T5", "T6"]   # 6 bilge-pump thrusters
+
 # Safety / alarm thresholds - placeholders, set them for your vehicle.
 # The depth limit must be agreed with your supervisor after hull testing.
 LIMITS = dict(
-    MAX_DEPTH_M=10.0,       # depth bar full scale
+    MAX_DEPTH_M=20.0,       # depth bar full scale (0-20 m transducer)
     DEPTH_WARN_M=7.0,
     DEPTH_LIMIT_M=8.0,
     RANGE_WARN_M=0.60,      # distance to dam wall
     RANGE_CRIT_M=0.30,
-    BATT_FULL_V=12.7,       # 12 V lead-acid (Amaron) - adjust if needed
-    BATT_WARN_V=11.8,
-    BATT_CRIT_V=11.4,
 )
+
+# Battery is not final yet: 12 V 18 Ah SMF lead-acid OR a 3S LiPo pack.
+BATTERY_TYPE = "lead_acid"      # "lead_acid" or "lipo_3s"
+BATTERY_PROFILES = {
+    "lead_acid": dict(BATT_FULL_V=12.7, BATT_WARN_V=11.8, BATT_CRIT_V=11.4),
+    "lipo_3s":   dict(BATT_FULL_V=12.6, BATT_WARN_V=10.8, BATT_CRIT_V=9.9),
+}
+LIMITS.update(BATTERY_PROFILES[BATTERY_TYPE])
 
 # ==========================================================================
 # THEME
@@ -224,55 +241,65 @@ def cardinal(deg: float) -> str:
     return names[int((deg % 360) / 45 + 0.5) % 8]
 
 
+def volts_to_depth_m(volts: float, v_min: float = 0.5, v_max: float = 4.5,
+                     full_m: float = 20.0) -> float:
+    """Pressure transducer output (0.5-4.5 V) -> depth in metres."""
+    return max(0.0, (volts - v_min) / (v_max - v_min) * full_m)
+
+
 # ==========================================================================
 # DATABASE
 # ==========================================================================
 class LogDB:
-    """SQLite logging of telemetry and detections."""
+    """SQLite logging of telemetry and detections. Old log files are upgraded."""
+
+    TELEMETRY_COLS = {
+        "ts": "TEXT", "mission": "TEXT",
+        "depth_m": "REAL", "pressure_kpa": "REAL", "depth_volts": "REAL",
+        "roll": "REAL", "pitch": "REAL", "yaw": "REAL",
+        "range_left_m": "REAL", "range_right_m": "REAL",
+        "ph": "REAL", "tds_ppm": "REAL", "turbidity_ntu": "REAL", "water_temp_c": "REAL",
+        "raw_ph": "INTEGER", "raw_tds": "INTEGER", "raw_turb": "INTEGER",
+        "batt_v": "REAL",
+        "slam_state": "TEXT", "slam_x": "REAL", "slam_y": "REAL", "slam_z": "REAL",
+    }
 
     def __init__(self, path: str, mission: str):
         self.mission = mission
         self.con = sqlite3.connect(path)
-        self.con.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS telemetry(
-                id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, mission TEXT,
-                depth_m REAL, pressure_mbar REAL,
-                roll REAL, pitch REAL, yaw REAL,
-                range_left_m REAL, range_right_m REAL,
-                ph REAL, orp_mv REAL, tds_ppm REAL, turbidity_ntu REAL, water_temp_c REAL,
-                raw_ph INTEGER, raw_orp INTEGER, raw_tds INTEGER, raw_turb INTEGER,
-                batt_v REAL);
-            CREATE TABLE IF NOT EXISTS detections(
+        cols = ", ".join(f"{k} {v}" for k, v in self.TELEMETRY_COLS.items())
+        self.con.execute(
+            f"CREATE TABLE IF NOT EXISTS telemetry(id INTEGER PRIMARY KEY AUTOINCREMENT, {cols})")
+        existing = {row[1] for row in self.con.execute("PRAGMA table_info(telemetry)")}
+        for k, v in self.TELEMETRY_COLS.items():
+            if k not in existing:
+                self.con.execute(f"ALTER TABLE telemetry ADD COLUMN {k} {v}")
+        self.con.execute(
+            """CREATE TABLE IF NOT EXISTS detections(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, mission TEXT,
                 cls TEXT, conf REAL, x1 REAL, y1 REAL, x2 REAL, y2 REAL,
-                depth_m REAL, length_m REAL, snapshot TEXT);
-            """
-        )
+                depth_m REAL, length_m REAL, snapshot TEXT)""")
         self.con.commit()
 
-    @staticmethod
-    def _g(state: dict, group: str, key: str):
-        return state.get(group, {}).get(key)
-
     def log_telemetry(self, s: dict):
-        g = lambda grp, k: self._g(s, grp, k)  # noqa: E731
+        g = lambda grp, k: s.get(grp, {}).get(k)  # noqa: E731
         raw = s.get("water", {}).get("raw", {})
-        self.con.execute(
-            "INSERT INTO telemetry(ts,mission,depth_m,pressure_mbar,roll,pitch,yaw,"
-            "range_left_m,range_right_m,ph,orp_mv,tds_ppm,turbidity_ntu,water_temp_c,"
-            "raw_ph,raw_orp,raw_tds,raw_turb,batt_v) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                datetime.now().isoformat(timespec="seconds"), self.mission,
-                g("depth", "depth_m"), g("depth", "pressure_mbar"),
-                g("imu", "roll"), g("imu", "pitch"), g("imu", "yaw"),
-                g("range", "left_m"), g("range", "right_m"),
-                g("water", "ph"), g("water", "orp_mv"), g("water", "tds_ppm"),
-                g("water", "turbidity_ntu"), g("water", "temp_c"),
-                raw.get("ph"), raw.get("orp"), raw.get("tds"), raw.get("turb"),
-                g("battery", "v"),
-            ),
-        )
+        row = {
+            "ts": datetime.now().isoformat(timespec="seconds"), "mission": self.mission,
+            "depth_m": g("depth", "depth_m"), "pressure_kpa": g("depth", "pressure_kpa"),
+            "depth_volts": g("depth", "volts"),
+            "roll": g("imu", "roll"), "pitch": g("imu", "pitch"), "yaw": g("imu", "yaw"),
+            "range_left_m": g("range", "left_m"), "range_right_m": g("range", "right_m"),
+            "ph": g("water", "ph"), "tds_ppm": g("water", "tds_ppm"),
+            "turbidity_ntu": g("water", "turbidity_ntu"), "water_temp_c": g("water", "temp_c"),
+            "raw_ph": raw.get("ph"), "raw_tds": raw.get("tds"), "raw_turb": raw.get("turb"),
+            "batt_v": g("battery", "v"),
+            "slam_state": g("slam", "state"), "slam_x": g("slam", "x"),
+            "slam_y": g("slam", "y"), "slam_z": g("slam", "z"),
+        }
+        names = ", ".join(row)
+        marks = ", ".join("?" * len(row))
+        self.con.execute(f"INSERT INTO telemetry({names}) VALUES ({marks})", list(row.values()))
         self.con.commit()
 
     def log_detection(self, cls, conf, box, depth_m, length_m, snapshot):
@@ -513,7 +540,8 @@ class HudVideo(QWidget):
                  if self.scale_m_per_px else "--")
         p.setPen(QColor(ACCENT))
         p.drawText(QPointF(l + 6, b - 40), f"DEPTH  {self.depth_text}")
-        p.drawText(QPointF(l + 6, b - 24), f"SCALE  {scale}")
+        p.drawText(QPointF(l + 6, b - 24),
+                   f"SCALE  {scale}" if HAS_LASERS else f"MODEL  {MODEL_NAME}")
         p.drawText(QPointF(l + 6, b - 8), f"DETECTIONS  {self.detections}")
         p.setPen(QColor(MUTED))
         p.drawText(QRectF(r.left(), t + 12, r.width() - m - 6, 24),
@@ -546,6 +574,7 @@ class StatTile(QFrame):
         row.setSpacing(4)
         self.value = QLabel("--")
         self.value.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
+        self.value.setMinimumWidth(76)   # stops digits being clipped when values change
         self.unit = QLabel(unit)
         self.unit.setObjectName("tileUnit")
         self.unit.setAlignment(Qt.AlignmentFlag.AlignBottom)
@@ -895,11 +924,15 @@ class TelemetryStrip(QWidget):
         self.tiles = {
             "depth":   StatTile("Depth", "m", bar=True),
             "heading": StatTile("Heading", "°"),
-            "range_l": StatTile("Range Left", "m"),
-            "range_r": StatTile("Range Right", "m"),
-            "battery": StatTile("Battery", "V", bar=True),
-            "safety":  StatTile("Safety"),
         }
+        if HAS_ULTRASONIC:
+            self.tiles["range_l"] = StatTile("Range Left", "m")
+            self.tiles["range_r"] = StatTile("Range Right", "m")
+        else:
+            self.tiles["roll"] = StatTile("Roll", "°")
+            self.tiles["pitch"] = StatTile("Pitch", "°")
+        self.tiles["battery"] = StatTile("Battery", "V", bar=True)
+        self.tiles["safety"] = StatTile("Safety")
         for t in self.tiles.values():
             lay.addWidget(t, stretch=1)
 
@@ -967,17 +1000,18 @@ class ControlPanel(QWidget):
         tg = QGridLayout()
         tg.setHorizontalSpacing(14)
         tg.setVerticalSpacing(2)
-        self.thr = {
-            "port": ThrusterBar("PORT"), "stbd": ThrusterBar("STBD"),
-            "fore": ThrusterBar("FORE"), "aft": ThrusterBar("AFT"),
-        }
-        tg.addWidget(self.thr["port"], 0, 0)
-        tg.addWidget(self.thr["stbd"], 0, 1)
-        tg.addWidget(self.thr["fore"], 1, 0)
-        tg.addWidget(self.thr["aft"], 1, 1)
+        self.thr = {}
+        for i, name in enumerate(THRUSTER_NAMES):
+            bar = ThrusterBar(name)
+            self.thr[f"t{i + 1}"] = bar
+            tg.addWidget(bar, i // 2, i % 2)
         root.addLayout(tg)
 
-        # --- payload
+        if HAS_PAYLOAD:
+            self._build_payload(root)
+        root.addStretch()
+
+    def _build_payload(self, root):
         root.addWidget(section_title("Payload"))
         srow = QHBoxLayout()
         scap = QLabel("MG995 SERVO")
@@ -1040,19 +1074,18 @@ class WaterTab(QWidget):
         grid.setSpacing(10)
         self.tiles = {
             "ph":   StatTile("pH", "pH", bar=True, sub=True),
-            "orp":  StatTile("ORP", "mV", sub=True),
             "tds":  StatTile("TDS", "ppm", sub=True),
-            "turb": StatTile("Turbidity", "NTU", sub=True),
+            "turb": StatTile("Turbidity (0-1000 NTU)", "NTU", sub=True),
             "temp": StatTile("Water Temp (DS18B20)", "°C"),
         }
         grid.addWidget(self.tiles["ph"], 0, 0)
-        grid.addWidget(self.tiles["orp"], 0, 1)
-        grid.addWidget(self.tiles["tds"], 1, 0)
-        grid.addWidget(self.tiles["turb"], 1, 1)
-        grid.addWidget(self.tiles["temp"], 2, 0, 1, 2)
+        grid.addWidget(self.tiles["tds"], 0, 1)
+        grid.addWidget(self.tiles["turb"], 1, 0)
+        grid.addWidget(self.tiles["temp"], 1, 1)
         root.addLayout(grid)
-        note = QLabel("Readings are only meaningful after calibration "
-                      "(pH buffers, ORP/TDS standards, turbidity curve).")
+        note = QLabel("Readings are only meaningful after calibration (pH buffers, "
+                      "TDS standard solution, turbidity curve). TDS should be "
+                      "temperature-compensated using the DS18B20 reading.")
         note.setObjectName("caption")
         note.setWordWrap(True)
         root.addWidget(note)
@@ -1067,8 +1100,6 @@ class WaterTab(QWidget):
 
         if "ph" in w:
             T["ph"].set_value(f"{w['ph']:.2f}", bar_pct=w["ph"] / 14 * 100, sub_text=rawtxt("ph"))
-        if "orp_mv" in w:
-            T["orp"].set_value(f"{w['orp_mv']:.0f}", sub_text=rawtxt("orp"))
         if "tds_ppm" in w:
             T["tds"].set_value(f"{w['tds_ppm']:.0f}", sub_text=rawtxt("tds"))
         if "turbidity_ntu" in w:
@@ -1081,8 +1112,10 @@ class WaterTab(QWidget):
 # SENSORS TAB
 # ==========================================================================
 class SensorsTab(QWidget):
-    GROUPS = [("imu", "IMU"), ("depth", "DEPTH"), ("range", "SONAR"),
-              ("water", "WATER"), ("thrusters", "THRUST"), ("battery", "BATT")]
+    GROUPS = ([("imu", "IMU"), ("depth", "DEPTH")]
+              + ([("range", "SONAR")] if HAS_ULTRASONIC else [])
+              + [("water", "WATER"), ("thrusters", "THRUST"),
+                 ("battery", "BATT"), ("slam", "SLAM")])
 
     def __init__(self):
         super().__init__()
@@ -1127,18 +1160,24 @@ class SensorsTab(QWidget):
                 grid.addWidget(lab, r, c + 1)
         root.addLayout(grid)
 
-        root.addWidget(section_title("Depth  (MS5837)"))
-        self.pressure = QLabel("Pressure  -- mbar")
+        root.addWidget(section_title("Depth  (0-20 m pressure transducer)"))
+        self._kpa = None
+        self._volts = None
+        self.pressure = QLabel("Pressure  -- kPa   ·   Sensor  -- V")
         self.pressure.setObjectName("mono")
         root.addWidget(self.pressure)
         self.depth_graph = Sparkline("Depth history", "m", invert=True)
         root.addWidget(self.depth_graph)
 
-        root.addWidget(section_title("Vision"))
-        self.vision = QLabel("Scale --   ·   Detections 0   ·   AI FPS --")
+        root.addWidget(section_title("Vision & SLAM"))
+        self.vision = QLabel("Detections 0   ·   AI FPS --")
         self.vision.setObjectName("mono")
         self.vision.setWordWrap(True)
         root.addWidget(self.vision)
+        self.slam = QLabel("SLAM  --")
+        self.slam.setObjectName("mono")
+        self.slam.setWordWrap(True)
+        root.addWidget(self.slam)
         root.addStretch()
 
     def update_imu(self, d: dict):
@@ -1154,8 +1193,13 @@ class SensorsTab(QWidget):
                 self.num[k].setText(f"{k[-1].upper()}  {d[k]:+7.2f}")
 
     def update_depth(self, d: dict):
-        if "pressure_mbar" in d:
-            self.pressure.setText(f"Pressure  {d['pressure_mbar']:.0f} mbar")
+        if "pressure_kpa" in d:
+            self._kpa = d["pressure_kpa"]
+        if "volts" in d:
+            self._volts = d["volts"]
+        k = "--" if self._kpa is None else f"{self._kpa:.1f}"
+        v = "--" if self._volts is None else f"{self._volts:.2f}"
+        self.pressure.setText(f"Pressure  {k} kPa   ·   Sensor  {v} V")
         if "depth_m" in d:
             self.depth_graph.push(d["depth_m"])
 
@@ -1164,9 +1208,19 @@ class SensorsTab(QWidget):
             chip.set_state(states.get(key, "none"))
 
     def set_vision(self, scale_m_per_px, detections: int, fps):
-        s = f"{scale_m_per_px * 1000:.2f} mm/px" if scale_m_per_px else "--"
         f = f"{fps:.1f}" if fps is not None else "--"
-        self.vision.setText(f"Scale {s}   ·   Detections {detections}   ·   AI FPS {f}")
+        text = f"{MODEL_NAME}   ·   Detections {detections}   ·   AI FPS {f}"
+        if HAS_LASERS:
+            s = f"{scale_m_per_px * 1000:.2f} mm/px" if scale_m_per_px else "--"
+            text = f"Scale {s}   ·   " + text
+        self.vision.setText(text)
+
+    def update_slam(self, d: dict):
+        state = d.get("state", "--")
+        pos = ""
+        if all(k in d for k in ("x", "y", "z")):
+            pos = f"   x {d['x']:+.2f}  y {d['y']:+.2f}  z {d['z']:+.2f} m"
+        self.slam.setText(f"SLAM  {state}{pos}")
 
 
 # ==========================================================================
@@ -1281,10 +1335,11 @@ class MainWindow(QMainWindow):
         self._t0 = time.time()
         self._mock_depth = 2.5
         self._mock_wall = 1.6
-        self._thr_smooth = dict(port=0.0, stbd=0.0, fore=0.0, aft=0.0)
+        self._thr_smooth = {f"t{i + 1}": 0.0 for i in range(len(THRUSTER_NAMES))}
         if MOCK_MODE:
             self.video.mock = True
-            self.video.set_lasers((0.46, 0.55), (0.54, 0.55))
+            if HAS_LASERS:
+                self.video.set_lasers((0.46, 0.55), (0.54, 0.55))
             self.mock_timer = QTimer(self)
             self.mock_timer.timeout.connect(self.mock_tick)
             self.mock_timer.start(200)
@@ -1348,6 +1403,10 @@ class MainWindow(QMainWindow):
                 y = packet["imu"]["yaw"] % 360
                 S["heading"].set_value(f"{y:.0f}")
                 S["heading"].set_unit(f"° {cardinal(y)}")
+            if "roll" in S and "roll" in packet["imu"]:
+                S["roll"].set_value(f"{packet['imu']['roll']:+.1f}")
+            if "pitch" in S and "pitch" in packet["imu"]:
+                S["pitch"].set_value(f"{packet['imu']['pitch']:+.1f}")
 
         if "depth" in packet:
             d = packet["depth"]
@@ -1359,7 +1418,7 @@ class MainWindow(QMainWindow):
                 self.video.depth_text = f"{v:.1f} m"
                 self.video.update()
 
-        if "range" in packet:
+        if HAS_ULTRASONIC and "range" in packet:
             r = packet["range"]
             for key, tile in (("left_m", "range_l"), ("right_m", "range_r")):
                 if key in r:
@@ -1369,6 +1428,9 @@ class MainWindow(QMainWindow):
 
         if "water" in packet:
             self.water.update_data(packet["water"])
+
+        if "slam" in packet:
+            self.sensors.update_slam(packet["slam"])
 
         if "thrusters" in packet:
             self.controls.set_thrusters(packet["thrusters"])
@@ -1418,6 +1480,8 @@ class MainWindow(QMainWindow):
                 a["battery"] = ("alert", f"Battery CRITICAL: {bv:.2f} V")
             elif bv <= L["BATT_WARN_V"]:
                 a["battery"] = ("warn", f"Battery low: {bv:.2f} V")
+        if self.state.get("slam", {}).get("state") == "LOST":
+            a["slam"] = ("warn", "SLAM tracking lost")
         for key, st in self._group_states().items():
             if st == "stale":
                 a[f"stale_{key}"] = ("warn", f"{key} data stale")
@@ -1500,7 +1564,7 @@ class MainWindow(QMainWindow):
         cmd = self.current_cmd
 
         if cmd == "DESCEND":
-            self._mock_depth = min(9.5, self._mock_depth + 0.05)
+            self._mock_depth = min(19.5, self._mock_depth + 0.05)
         elif cmd == "ASCEND":
             self._mock_depth = max(0.0, self._mock_depth - 0.05)
         if cmd == "FORWARD":
@@ -1509,29 +1573,30 @@ class MainWindow(QMainWindow):
             self._mock_wall = min(3.0, self._mock_wall + 0.03)
         depth = self._mock_depth + 0.05 * math.sin(t)
 
-        # fake thruster demand from the current command (display only)
+        # Fake thruster demand (display only). PLACEHOLDER mapping until the
+        # real thruster layout is known: T1/T2 horizontal, T3/T4 vertical.
         p = float(self.power)
-        target = dict(port=0.0, stbd=0.0, fore=0.0, aft=0.0)
+        target = {k: 0.0 for k in self._thr_smooth}
         if cmd == "FORWARD":
-            target.update(port=p, stbd=p)
+            target.update(t1=p, t2=p)
         elif cmd == "BACKWARD":
-            target.update(port=-p, stbd=-p)
+            target.update(t1=-p, t2=-p)
         elif cmd == "LEFT":
-            target.update(port=-p, stbd=p)
+            target.update(t1=-p, t2=p)
         elif cmd == "RIGHT":
-            target.update(port=p, stbd=-p)
+            target.update(t1=p, t2=-p)
         elif cmd == "DESCEND":
-            target.update(fore=-p, aft=-p)
+            target.update(t3=-p, t4=-p)
         elif cmd == "ASCEND":
-            target.update(fore=p, aft=p)
+            target.update(t3=p, t4=p)
         elif cmd == "PITCH_UP":
-            target.update(fore=p, aft=-p)
+            target.update(t3=p, t4=-p)
         elif cmd == "PITCH_DOWN":
-            target.update(fore=-p, aft=p)
+            target.update(t3=-p, t4=p)
         for k in self._thr_smooth:
-            self._thr_smooth[k] += (target[k] - self._thr_smooth[k]) * 0.4
+            self._thr_smooth[k] += (target.get(k, 0.0) - self._thr_smooth[k]) * 0.4
 
-        self.on_telemetry({
+        packet = {
             "imu": {
                 "roll": 8 * math.sin(0.7 * t), "pitch": 5 * math.sin(0.5 * t + 1),
                 "yaw": (120 + 6 * t) % 360,
@@ -1539,20 +1604,26 @@ class MainWindow(QMainWindow):
                 "az": 1.0 + 0.02 * math.sin(2 * t),
                 "gx": 3 * math.cos(0.7 * t), "gy": 2 * math.cos(0.5 * t), "gz": 6.0,
             },
-            "depth": {"depth_m": depth, "pressure_mbar": 1013 + depth * 98.07},
-            "range": {"left_m": self._mock_wall + 0.1 * math.sin(t),
-                      "right_m": self._mock_wall + 0.1 * math.cos(t)},
+            "depth": {"depth_m": depth, "pressure_kpa": depth * 9.81,
+                      "volts": 0.5 + depth / 20.0 * 4.0},
             "water": {
-                "ph": 7.4 + 0.1 * math.sin(0.3 * t), "orp_mv": 220 + 10 * math.sin(0.2 * t),
+                "ph": 7.4 + 0.1 * math.sin(0.3 * t),
                 "tds_ppm": 180 + 6 * math.sin(0.25 * t),
                 "turbidity_ntu": 4.0 + 0.8 * math.sin(0.4 * t),
                 "temp_c": 28.0 - depth * 0.3,
-                "raw": {"ph": 12000 + random.randint(-40, 40), "orp": 15000 + random.randint(-40, 40),
-                        "tds": 9000 + random.randint(-40, 40), "turb": 7000 + random.randint(-40, 40)},
+                "raw": {"ph": 12000 + random.randint(-40, 40),
+                        "tds": 9000 + random.randint(-40, 40),
+                        "turb": 7000 + random.randint(-40, 40)},
             },
             "thrusters": dict(self._thr_smooth),
             "battery": {"v": 12.45 - 0.0004 * t},
-        })
+            "slam": {"state": "TRACKING", "x": 2 * math.sin(0.1 * t),
+                     "y": 1.5 * math.cos(0.1 * t), "z": -depth},
+        }
+        if HAS_ULTRASONIC:
+            packet["range"] = {"left_m": self._mock_wall + 0.1 * math.sin(t),
+                               "right_m": self._mock_wall + 0.1 * math.cos(t)}
+        self.on_telemetry(packet)
 
         # fake crack that sweeps across the image every 12 s
         phase = t % 12
