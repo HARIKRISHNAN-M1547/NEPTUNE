@@ -1,7 +1,7 @@
 """
-Project NEPTUNE - Topside Control GUI v6
+Project NEPTUNE - Topside Control GUI v7
 =========================================
-Run:   pip install PyQt6      then      python neptune_gui_v6.py
+Run:   pip install PyQt6      then      python neptune_gui_v7.py
 
 Optional (only for real YOLO):   pip install ultralytics opencv-python
 
@@ -29,6 +29,9 @@ ROV LINK (TCP + JSON, see INTERFACE.md). Start the fake ROV first:
   options: --host 192.168.10.2  --port 5760  --mock (no network, built-in fake data)
   The GUI sends its setpoint 10x per second; the ROV stops by itself if it stops
   receiving it (failsafe). Telemetry, detections and events come back.
+VIDEO LINK (second TCP connection, port 5761, see INTERFACE.md section 9):
+  python tools/video_sender.py --source 0     (laptop webcam; or --source test)
+  options: --video-port 5761   --no-video
 
 MANUAL HOOKS (the link calls these for you)
   window.on_telemetry(packet)      packet = dict, see PACKET FORMAT below
@@ -96,6 +99,7 @@ from PyQt6.QtWidgets import (
 )
 
 from neptune_link import RovLink
+from neptune_video import VideoLink
 
 # ==========================================================================
 # CONFIG - edit these
@@ -103,6 +107,8 @@ from neptune_link import RovLink
 USE_LINK = True             # connect to the ROV (or fake_rov_server.py) over TCP
 LINK_HOST = "127.0.0.1"     # ROV / Raspberry Pi address, e.g. "192.168.10.2"
 LINK_PORT = 5760
+USE_VIDEO = True            # receive camera frames (tools/video_sender.py)
+VIDEO_PORT = 5761
 MOCK_MODE = False           # built-in fake data without any network (--mock)
 USE_YOLO = False            # True = run real YOLO on VIDEO_SOURCE
 MODEL_PATH = "best.pt"      # your trained crack model (not available yet)
@@ -402,6 +408,7 @@ class HudVideo(QWidget):
         super().__init__()
         self.setMinimumSize(560, 360)
         self._frame = None
+        self._frame_t = 0.0
         self.frame_size = (1280, 720)       # updated by set_frame
         self._dets = []
         self._lasers = None
@@ -422,7 +429,12 @@ class HudVideo(QWidget):
 
     def set_frame(self, image: QImage):
         self._frame = QPixmap.fromImage(image)
+        self._frame_t = time.monotonic()
         self.frame_size = (image.width(), image.height())
+        self.update()
+
+    def clear_frame(self):
+        self._frame = None
         self.update()
 
     def set_detections(self, dets: list):
@@ -466,6 +478,11 @@ class HudVideo(QWidget):
             y = (self.height() - scaled.height()) // 2
             p.drawPixmap(x, y, scaled)
             disp = QRectF(x, y, scaled.width(), scaled.height())
+            if time.monotonic() - self._frame_t > 2.0:      # video froze: say so
+                p.fillRect(disp, QColor(0, 0, 0, 150))
+                p.setPen(QColor(WARN))
+                p.setFont(QFont("Segoe UI", 18, QFont.Weight.Bold))
+                p.drawText(disp, Qt.AlignmentFlag.AlignCenter, "VIDEO STALE")
         else:
             p.setPen(QPen(QColor(255, 255, 255, 12), 1))
             for gx in range(int(r.left()), int(r.right()), 40):
@@ -1194,6 +1211,10 @@ class SensorsTab(QWidget):
         self.slam.setObjectName("mono")
         self.slam.setWordWrap(True)
         root.addWidget(self.slam)
+        self.videostat = QLabel("Video  --")
+        self.videostat.setObjectName("mono")
+        self.videostat.setWordWrap(True)
+        root.addWidget(self.videostat)
         root.addStretch()
 
     def update_imu(self, d: dict):
@@ -1230,6 +1251,9 @@ class SensorsTab(QWidget):
             s = f"{scale_m_per_px * 1000:.2f} mm/px" if scale_m_per_px else "--"
             text = f"Scale {s}   ·   " + text
         self.vision.setText(text)
+
+    def set_video_stats(self, text: str):
+        self.videostat.setText(text)
 
     def update_slam(self, d: dict):
         state = d.get("state", "--")
@@ -1294,6 +1318,7 @@ class MainWindow(QMainWindow):
         self.power = 0
         self.worker = None
         self.link = None
+        self.video_link = None
         self.servo_value = 90
         self.rtt_ms = None
 
@@ -1349,6 +1374,14 @@ class MainWindow(QMainWindow):
             self.link.state_changed.connect(self._on_tcp_state)
             self.link.rtt.connect(self._on_rtt)
             self.link.start()
+
+        if USE_VIDEO and not MOCK_MODE:
+            self.video_link = VideoLink(LINK_HOST, VIDEO_PORT)
+            self.video_link.frame_available.connect(self._on_video_frame)
+            self.video_link.state_changed.connect(self._on_video_state)
+            self.video_link.stats.connect(self._on_video_stats)
+            self.video_link.message.connect(lambda text: self.log_event(text, "warn"))
+            self.video_link.start()
 
         # link / safety / health supervisor
         self.supervisor = QTimer(self)
@@ -1434,6 +1467,22 @@ class MainWindow(QMainWindow):
     def _on_rtt(self, ms: float):
         # smooth it a little so the number is readable
         self.rtt_ms = ms if self.rtt_ms is None else 0.8 * self.rtt_ms + 0.2 * ms
+
+    def _on_video_frame(self):
+        img = self.video_link.take_frame()
+        if img is not None:
+            self.video.set_frame(img)
+
+    def _on_video_state(self, connected: bool):
+        self.log_event(f"Video {'connected' if connected else 'disconnected'} "
+                       f"({LINK_HOST}:{VIDEO_PORT})", "info" if connected else "warn")
+        if not connected:
+            self.video.clear_frame()
+            self.sensors.set_video_stats("Video  no connection")
+
+    def _on_video_stats(self, fps: float, kbps: float, dropped: int, bad: int):
+        self.sensors.set_video_stats(
+            f"Video  {fps:.1f} fps  ·  {kbps:.0f} kb/s  ·  skipped {dropped}  ·  bad {bad}")
 
     # ---------------------------------------------------------------- telemetry
     def on_telemetry(self, packet: dict):
@@ -1735,6 +1784,8 @@ class MainWindow(QMainWindow):
         self.controls.command_sent.emit("STOP")
         if self.link:
             self.link.stop()
+        if self.video_link:
+            self.video_link.stop()
         if self.worker:
             self.worker.stop()
         self.db.close()
@@ -1747,10 +1798,15 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="NEPTUNE topside GUI")
     ap.add_argument("--host", default=LINK_HOST, help="ROV / Raspberry Pi address")
     ap.add_argument("--port", type=int, default=LINK_PORT)
+    ap.add_argument("--video-port", type=int, default=VIDEO_PORT)
+    ap.add_argument("--no-video", action="store_true", help="do not receive video")
     ap.add_argument("--mock", action="store_true",
                     help="no network, use the built-in fake data")
     args, qt_args = ap.parse_known_args()
     LINK_HOST, LINK_PORT = args.host, args.port
+    VIDEO_PORT = args.video_port
+    if args.no_video:
+        USE_VIDEO = False
     if args.mock:
         MOCK_MODE, USE_LINK = True, False
 

@@ -1,6 +1,8 @@
-# NEPTUNE topside application
+# NEPTUNE topside application (GUI)
 PyQt6>=6.5
+
+# Needed only for tools/video_sender.py (camera or test-pattern sender):
+opencv-python>=4.8
 
 # Only needed when running YOLO on the laptop (USE_YOLO = True in topside/main.py):
 # ultralytics
-# opencv-python

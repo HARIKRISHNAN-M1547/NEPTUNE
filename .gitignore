@@ -4,3 +4,9 @@ __pycache__/
 neptune_snapshots/
 .venv/
 .vscode/
+data/
+models/
+runs/
+*.pt
+*.zip
+*.onnx

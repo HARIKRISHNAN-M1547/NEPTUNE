@@ -113,3 +113,36 @@ nodes, and puts the values into the groups above. The ESP32 firmware applies
 5. `--fault disconnect` : GUI reconnects automatically every time.
 6. Stop sending `ctrl` for 2 s : ROV reports FAILSAFE, GUI shows ALARM, then recovers.
 7. Start the GUI before the server : it connects as soon as the server appears.
+
+## 9. Video link (second TCP connection, port 5761)
+Video uses its **own** connection, so a slow or broken picture can never delay the
+control messages or the failsafe.
+
+- Direction: GUI (client) connects to the ROV (server) on port **5761**; the ROV only sends.
+- One frame = 12-byte header + JPEG data:
+
+| bytes | field |
+|---|---|
+| 0-3 | magic `NEPV` |
+| 4-7 | `seq` frame counter, unsigned 32-bit, big endian |
+| 8-11 | `length` of the JPEG data in bytes, unsigned 32-bit, big endian |
+| 12.. | `length` bytes of JPEG |
+
+- Suggested starting point: 640 x 480, 15 frames per second, JPEG quality 70
+  (about 1 Mbit/s). Raise it later if the link and the Pi allow.
+- **Send only the newest frame.** If the GUI cannot keep up, skip frames; never queue
+  them. The picture then never falls behind.
+- Receiver rules (implemented in `neptune_video.py`): wrong magic = search for the next
+  `NEPV`; `length` of 0 or above 4 MB = garbage; a JPEG that cannot be decoded is
+  counted and skipped; no data for 8 s = reconnect; reconnect every 2 s.
+- Detections (boxes) travel on the **control link** (section 4), not in the video, as
+  0..1 fractions, so they stay correct whatever the picture size.
+- Frame-to-box timing: boxes and frames are not synchronised yet. Add a shared frame
+  number later if the boxes seem to lag the image.
+
+### Video test checklist
+1. `python tools/video_sender.py` (test pattern) then the GUI: picture and fps shown.
+2. `--source 0` for the laptop webcam.
+3. `--fault corrupt,garbage,truncate,stall,slowfps,disconnect` : the GUI keeps running,
+   shows VIDEO STALE when frames stop, and reconnects by itself.
+

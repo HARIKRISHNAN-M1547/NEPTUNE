@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor
+.vscode/
+
+# Files the GUI creates when it runs
+*.db
+neptune_snapshots/
+preview*.png
+
+# Datasets, trained models and training output (large - never commit)
+data/
+models/
+runs/
+*.zip
+*.pt
+*.onnx
+*.ncnn
