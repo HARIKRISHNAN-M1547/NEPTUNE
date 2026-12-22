@@ -27,10 +27,19 @@ import asyncio
 import json
 import math
 import random
+import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
+try:
+    from thruster_mixer import Mixer
+except ImportError:
+    sys.exit("thruster_mixer.py not found: put the 'common' folder (thruster_mixer.py, thrusters.json) next to 'tools'.")
 
 COMMANDS = {"STOP", "FORWARD", "BACKWARD", "LEFT", "RIGHT", "ASCEND", "DESCEND",
-            "PITCH_UP", "PITCH_DOWN", "ACT_EXTEND", "ACT_RETRACT", "ACT_STOP"}
+            "PITCH_UP", "PITCH_DOWN", "SWAY_LEFT", "SWAY_RIGHT", "ROLL_LEFT", "ROLL_RIGHT",
+            "ACT_EXTEND", "ACT_RETRACT", "ACT_STOP"}
 FAILSAFE_S = 1.0
 TELEMETRY_HZ = 5
 SIM_DT = 0.05
@@ -57,7 +66,8 @@ class FakeRov:
         self.failsafe = False
         self.depth = 2.5
         self.wall = 1.6
-        self.thr = {f"t{i}": 0.0 for i in range(1, 7)}
+        self.mixer = Mixer()                       # 8 thrusters, 6 directions
+        self.thr = {f"t{i}": 0.0 for i in range(1, self.mixer.n + 1)}
         self.subs = set()          # one asyncio.Queue per connected client
         self._warned_cmds = set()
 
@@ -115,15 +125,7 @@ class FakeRov:
         elif cmd == "BACKWARD":
             self.wall = min(3.0, self.wall + 0.3 * k * dt)
 
-        p = float(power)
-        target = {n: 0.0 for n in self.thr}
-        table = {
-            "FORWARD": dict(t1=p, t2=p), "BACKWARD": dict(t1=-p, t2=-p),
-            "LEFT": dict(t1=-p, t2=p), "RIGHT": dict(t1=p, t2=-p),
-            "DESCEND": dict(t3=-p, t4=-p), "ASCEND": dict(t3=p, t4=p),
-            "PITCH_UP": dict(t3=p, t4=-p), "PITCH_DOWN": dict(t3=-p, t4=p),
-        }
-        target.update(table.get(cmd, {}))
+        target = self.mixer.outputs(cmd, float(power))     # percent per thruster
         for n in self.thr:
             self.thr[n] += (target[n] - self.thr[n]) * 0.4
 

@@ -49,14 +49,17 @@ in `docs/`.
 ## Repository layout
 
 ```
+common/     thruster_mixer.py + thrusters.json: 8-thruster layout and mixing (shared)
 topside/    laptop application: main.py (GUI), neptune_link.py (control link),
             neptune_video.py (video receiver)
 tools/      fake_rov_server.py   pretends to be the ROV for testing
             video_sender.py      camera / test-pattern stream
             prepare_dataset.py   builds the crack-training dataset
             preview_labels.py    draws dataset boxes per class id
+            test_model.py        try the trained detector on a webcam, video or photos
+tests/      test_thruster_mixer.py
 training/   train_crack_detector.ipynb   Google Colab notebook for the crack model
-docs/       INTERFACE.md, CRACK_MODEL.md, block diagrams and guide (PDF)
+docs/       INTERFACE.md, CRACK_MODEL.md, TRAINING_LOG.md, block diagrams and guide (PDF)
 pi/         (planned) program for the Raspberry Pi
 firmware/   (planned) ESP32-S3 firmware
 data/       datasets and zips   (git-ignored, create it yourself)
@@ -99,7 +102,9 @@ from; both are git-ignored.
 | Up / Down | forward / backward |
 | Left / Right | turn left / right |
 | W / S | ascend / descend |
+| A / D | sway left / right (sideways) |
 | Q / E | pitch up / pitch down |
+| Z / C | roll left / right |
 | Space | stop |
 | + / - | thruster power +/- 5 % |
 
@@ -156,6 +161,29 @@ cells from the top. Results are saved to `My Drive > neptune > runs`. Download
 underwater photos kept out of training (`--test-only`). Then export on the Raspberry Pi
 (NCNN) and measure the frame rate.
 
+**8. Try the model yourself** on a webcam, a video or a folder of your own photos
+(every box on a crack-free photo is a false alarm):
+```
+pip install ultralytics opencv-python
+python tools\test_model.py --weights models\best.pt --source 0
+python tools\test_model.py --weights models\best.pt --source my_photos --conf 0.25
+```
+
+### Baseline result (YOLOv9s, DamSegment)
+
+Held-out test set of 187 images (145 with cracks, 42 crack-free):
+
+| confidence | cracked images where a crack was found | false alarms on crack-free images |
+|---|---|---|
+| 0.15 | 99 % | 2 % |
+| 0.25 | 97 % | 0 % |
+| 0.50 | 79 % | 0 % |
+
+Box-level scores are modest (mAP50 about 0.45) because the dataset labels are
+inconsistent. These numbers are above-water only and the crack-free test images come from
+a different folder than the cracked ones, so they are **not yet proof** the detector
+works underwater. Details, caveats and next experiments: [`docs/TRAINING_LOG.md`](docs/TRAINING_LOG.md).
+
 ## Configuration
 
 Switches near the top of `topside/main.py` adapt the screen to the real vehicle:
@@ -175,7 +203,7 @@ weights are not stored in this repository.
 
 Raspberry Pi 5 (ROS 2, YOLOv9, ORB-SLAM3), XIAO ESP32-S3, IMX219 camera, JY901S IMU,
 0-20 m pressure transducer, pH / TDS / turbidity / DS18B20 water sensors, ADS1115 ADC,
-PCA9685 PWM driver and six 12 V bilge-pump thrusters, tethered with Cat6 Ethernet.
+PCA9685 PWM driver and eight 12 V thrusters (4 horizontal at 45 degrees, 4 vertical), tethered with Cat6 Ethernet.
 
 ## Roadmap
 
@@ -183,7 +211,8 @@ PCA9685 PWM driver and six 12 V bilge-pump thrusters, tethered with Cat6 Etherne
 - [x] Interface contract, TCP control link, failsafe and fake ROV
 - [x] Video link: GUI receiver and test sender (test pattern or laptop webcam)
 - [x] Crack-model data pipeline and Colab notebook
-- [ ] Train and evaluate the crack detector (YOLOv9)
+- [x] Baseline crack detector trained (YOLOv9s): finds cracks in 97 % of cracked test images, 0 false alarms on crack-free test images
+- [ ] Test the detector on own wall photos and underwater tank images, then improve it (labels, image size, more data)
 - [ ] Pi camera sender (same video protocol)
 - [ ] Real Raspberry Pi bridge program
 - [ ] ESP32 firmware and bench bring-up

@@ -1,7 +1,7 @@
 """
-Project NEPTUNE - Topside Control GUI v7
+Project NEPTUNE - Topside Control GUI v8
 =========================================
-Run:   pip install PyQt6      then      python neptune_gui_v7.py
+Run:   pip install PyQt6      then      python neptune_gui_v8.py
 
 Optional (only for real YOLO):   pip install ultralytics opencv-python
 
@@ -17,7 +17,9 @@ LAYOUT
 KEYBOARD (hold to move, release = STOP)
   Arrow keys : Up/Down = surge forward/back,  Left/Right = yaw
   W / S      : ascend / descend (heave)
+  A / D      : sway left / right (sideways)
   Q / E      : pitch up / pitch down
+  Z / C      : roll left / right
   Space      : STOP        + / -  : thruster power +-5 %
 
 MOCK MODE (MOCK_MODE = True) generates fake sensors and a fake crack so you
@@ -50,7 +52,7 @@ PACKET FORMAT (any group / key may be missing)
    "range":    {"left_m","right_m"},                 only if HAS_ULTRASONIC
    "water":    {"ph","tds_ppm","turbidity_ntu","temp_c",
                 "raw": {"ph","tds","turb"}},                          raw ADC counts
-   "thrusters":{"t1","t2","t3","t4","t5","t6"},                       -100..100 %
+   "thrusters":{"t1".."t8"},                       -100..100 %
    "battery":  {"v"},                                                 optional
    "slam":     {"state","x","y","z"},                                 ORB-SLAM3 pose, m
   }
@@ -67,6 +69,7 @@ import sys
 import time
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import (
@@ -101,6 +104,12 @@ from PyQt6.QtWidgets import (
 from neptune_link import RovLink
 from neptune_video import VideoLink
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
+try:
+    from thruster_mixer import Mixer
+except ImportError:          # the GUI still works without it, but --mock shows no thruster values
+    Mixer = None
+
 # ==========================================================================
 # CONFIG - edit these
 # ==========================================================================
@@ -127,7 +136,7 @@ HAS_ULTRASONIC = False      # JSN-SR04T range sensors  -> range tiles + wall ala
 HAS_LASERS = False          # two laser spots          -> crack length scale
 HAS_PAYLOAD = False         # servo / linear actuator  -> payload controls
 MODEL_NAME = "YOLOv9"       # runs on the Raspberry Pi 5
-THRUSTER_NAMES = ["T1", "T2", "T3", "T4", "T5", "T6"]   # 6 bilge-pump thrusters
+THRUSTER_NAMES = ["H-FL", "H-FR", "H-RL", "H-RR", "V-FL", "V-FR", "V-RL", "V-RR"]   # 8 thrusters: 4 horizontal (corners), 4 vertical
 
 # Safety / alarm thresholds - placeholders, set them for your vehicle.
 # The depth limit must be agreed with your supervisor after hull testing.
@@ -706,7 +715,7 @@ class ThrusterBar(QWidget):
         p.setPen(QColor(TEXT))
         p.drawText(QRectF(bar.right() + 4, 0, 36, h),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                   f"{self.value:+.0f}")
+                   f"{int(round(self.value)):+d}")
         p.end()
 
 
@@ -1000,7 +1009,7 @@ class ControlPanel(QWidget):
         root.addLayout(grid)
 
         # --- heave / pitch
-        root.addWidget(section_title("Depth & pitch  (heave / pitch)"))
+        root.addWidget(section_title("Heave, pitch, sway, roll"))
         g2 = QGridLayout()
         g2.setSpacing(8)
         for label, cmd, row, col in [
@@ -1008,6 +1017,10 @@ class ControlPanel(QWidget):
             ("DESCEND  [S]", "DESCEND", 0, 1),
             ("PITCH UP  [Q]", "PITCH_UP", 1, 0),
             ("PITCH DOWN  [E]", "PITCH_DOWN", 1, 1),
+            ("SWAY LEFT  [A]", "SWAY_LEFT", 2, 0),
+            ("SWAY RIGHT  [D]", "SWAY_RIGHT", 2, 1),
+            ("ROLL LEFT  [Z]", "ROLL_LEFT", 3, 0),
+            ("ROLL RIGHT  [C]", "ROLL_RIGHT", 3, 1),
         ]:
             g2.addWidget(self._make_button(label, cmd, "aux"), row, col)
         root.addLayout(g2)
@@ -1296,6 +1309,8 @@ class MainWindow(QMainWindow):
         Qt.Key.Key_Left: "LEFT", Qt.Key.Key_Right: "RIGHT",
         Qt.Key.Key_W: "ASCEND", Qt.Key.Key_S: "DESCEND",
         Qt.Key.Key_Q: "PITCH_UP", Qt.Key.Key_E: "PITCH_DOWN",
+        Qt.Key.Key_A: "SWAY_LEFT", Qt.Key.Key_D: "SWAY_RIGHT",
+        Qt.Key.Key_Z: "ROLL_LEFT", Qt.Key.Key_C: "ROLL_RIGHT",
     }
 
     def __init__(self):
@@ -1318,6 +1333,7 @@ class MainWindow(QMainWindow):
         self.power = 0
         self.worker = None
         self.link = None
+        self.mixer = Mixer() if Mixer else None
         self.video_link = None
         self.servo_value = 90
         self.rtt_ms = None
@@ -1414,7 +1430,7 @@ class MainWindow(QMainWindow):
             self.worker.start()
 
         self.statusBar().showMessage(
-            "Arrows: drive  ·  W/S: up/down  ·  Q/E: pitch  ·  Space: STOP  ·  +/-: power"
+            "Arrows: drive/turn  ·  W/S: up/down  ·  A/D: sway  ·  Q/E: pitch  ·  Z/C: roll  ·  Space: STOP  ·  +/-: power"
             + ("   ·   MOCK MODE" if MOCK_MODE
                else f"   ·   ROV {LINK_HOST}:{LINK_PORT}" if USE_LINK else ""))
         self.log_event("GUI started" + (" (mock data)" if MOCK_MODE else ""), "info")
@@ -1676,26 +1692,9 @@ class MainWindow(QMainWindow):
             self._mock_wall = min(3.0, self._mock_wall + 0.03)
         depth = self._mock_depth + 0.05 * math.sin(t)
 
-        # Fake thruster demand (display only). PLACEHOLDER mapping until the
-        # real thruster layout is known: T1/T2 horizontal, T3/T4 vertical.
+        # Thruster demand (display only) from the 8-thruster mixer, in percent.
         p = float(self.power)
-        target = {k: 0.0 for k in self._thr_smooth}
-        if cmd == "FORWARD":
-            target.update(t1=p, t2=p)
-        elif cmd == "BACKWARD":
-            target.update(t1=-p, t2=-p)
-        elif cmd == "LEFT":
-            target.update(t1=-p, t2=p)
-        elif cmd == "RIGHT":
-            target.update(t1=p, t2=-p)
-        elif cmd == "DESCEND":
-            target.update(t3=-p, t4=-p)
-        elif cmd == "ASCEND":
-            target.update(t3=p, t4=p)
-        elif cmd == "PITCH_UP":
-            target.update(t3=p, t4=-p)
-        elif cmd == "PITCH_DOWN":
-            target.update(t3=-p, t4=p)
+        target = self.mixer.outputs(cmd or "STOP", p) if self.mixer else {}
         for k in self._thr_smooth:
             self._thr_smooth[k] += (target.get(k, 0.0) - self._thr_smooth[k]) * 0.4
 

@@ -33,7 +33,9 @@ fixes itself on the next one.
 | `FORWARD` `BACKWARD` | surge |
 | `LEFT` `RIGHT` | yaw |
 | `ASCEND` `DESCEND` | heave |
-| `PITCH_UP` `PITCH_DOWN` | pitch |
+| `PITCH_UP` `PITCH_DOWN` | pitch (nose up / down) |
+| `SWAY_LEFT` `SWAY_RIGHT` | sway (sideways) |
+| `ROLL_LEFT` `ROLL_RIGHT` | roll |
 | `ACT_EXTEND` `ACT_RETRACT` `ACT_STOP` | linear actuator (optional hardware) |
 | `STOP` | zero all thrusters |
 
@@ -81,7 +83,7 @@ The GUI drops any value that is not a finite number inside its range.
 | | `turbidity_ntu` | NTU | 0..5000 |
 | | `temp_c` (DS18B20) | deg C | -5..80 |
 | | `raw` : `ph` `tds` `turb` | ADS1115 counts | -32768..65535 |
-| `thrusters` | `t1`..`t6` | % demand | -100..100 |
+| `thrusters` | `t1`..`t8` | % demand | -100..100 |
 | `battery` | `v` (only if a monitor exists) | V | 0..60 |
 | `slam` | `state` | text | `INIT TRACKING LOST OFF` |
 | | `x` `y` `z` | m | -10000..10000 |
@@ -145,4 +147,36 @@ control messages or the failsafe.
 2. `--source 0` for the laptop webcam.
 3. `--fault corrupt,garbage,truncate,stall,slowfps,disconnect` : the GUI keeps running,
    shows VIDEO STALE when frames stop, and reconnects by itself.
+
+## 10. Thrusters: 8 thrusters, 6 directions (rough CAD, Dec 2026)
+| key | name | where | pushes the vehicle (positive command) |
+|---|---|---|---|
+| `t1` | H-FL | horizontal, front-left corner | forward-left (45 deg) |
+| `t2` | H-FR | horizontal, front-right corner | forward-right |
+| `t3` | H-RL | horizontal, rear-left corner | forward-right |
+| `t4` | H-RR | horizontal, rear-right corner | forward-left |
+| `t5` | V-FL | vertical, front-left of the plate | up |
+| `t6` | V-FR | vertical, front-right | up |
+| `t7` | V-RL | vertical, rear-left | up |
+| `t8` | V-RR | vertical, rear-right | up |
+
+This table is **provisional**: it is a guess from rough CAD pictures. The real positions,
+axis directions and motor wiring signs live in `common/thrusters.json`; this table must be
+brought in line with it (and with the CAD) before the first bench test.
+
+- Body frame: x forward (camera dome side), y right, z down. Positive roll = right side down,
+  positive pitch = nose up, positive yaw = nose turns right.
+- `common/thruster_mixer.py` turns a command + power into the 8 values (the 6x8 matrix
+  inverted in the minimum-effort sense). The same matrix can be exported for the ESP32:
+  `python common/thruster_mixer.py --c-header mix.h`.
+- **Who mixes:** the Pi bridge (or the ESP32). The GUI only sends the command and power.
+  The `thrusters` group in telemetry reports what was actually demanded, -100..100 %.
+- **Bench test, propellers OFF:** drive each thruster alone, check which one turns and in
+  which direction, and set `"sign": -1` in `thrusters.json` for any that run backwards.
+  Then check every command: FORWARD must move water backwards on all four horizontal
+  thrusters, ASCEND must push all four vertical ones up, and so on.
+- **Electrical:** 8 motors x 2 signals (speed + direction) = 16 outputs; the PCA9685 has
+  exactly 16 channels, so use ESP32 GPIO pins for the direction signals if the servo or
+  actuator must stay possible. Check the pump's rated current: the total at full thrust is
+  about 8 x that value, so the fuse, wiring and battery must be sized for it.
 
