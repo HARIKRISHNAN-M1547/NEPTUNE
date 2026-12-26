@@ -1,6 +1,9 @@
 # NEPTUNE topside application (GUI)
 PyQt6>=6.5
 
+# Raspberry Pi bridge, fake ESP32, tests:
+pyserial>=3.5
+
 # Needed only for tools/video_sender.py (camera or test-pattern sender):
 opencv-python>=4.8
 

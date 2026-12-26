@@ -180,3 +180,16 @@ brought in line with it (and with the CAD) before the first bench test.
   actuator must stay possible. Check the pump's rated current: the total at full thrust is
   about 8 x that value, so the fuse, wiring and battery must be sized for it.
 
+## 11. The Raspberry Pi bridge (`pi/rov_bridge.py`) and the ESP32 link
+The bridge replaces `tools/fake_rov_server.py` on the real vehicle: **same TCP messages, same
+port, same failsafe rule**, so the GUI does not change. Differences you will see:
+- hello name is `neptune-pi-bridge`;
+- `thrusters` in telemetry = what was actually sent to the ESP32 (after `--max-output` and failsafe);
+- `depth` / `water` come from the ESP32's ADS1115 counts via `pi/calibration.json`; if the ESP32
+  stops answering these groups disappear and an alert event is sent;
+- extra events: `UNCALIBRATED (placeholder values): ...`, ESP32 watchdog / ADS1115 / DS18B20 /
+  PCA9685 faults, ESP32 lost / back;
+- the bridge arms the ESP32 only while GUI control messages are arriving.
+The serial protocol between the Pi and the ESP32 is in `docs/ESP32_PROTOCOL.md`.
+Video is NOT served by the bridge (separate program, port 5761).
+

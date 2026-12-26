@@ -1,0 +1,14 @@
+{
+  "_readme": "Calibration for the analog sensors read by the ESP32's ADS1115. EVERY entry with calibrated=false is a PLACEHOLDER: the numbers only show that the wiring works. Replace them after calibrating with real buffer / standard solutions, then set calibrated to true.",
+  "publish_uncalibrated": true,
+  "ads_lsb_uv": 187.5,
+  "channels": {"ph": 0, "tds": 1, "turbidity": 2, "pressure": 3},
+  "pressure": {
+    "calibrated": false,
+    "v_min": 0.5, "v_max": 4.5, "full_scale_kpa": 200.0,
+    "zero_volts": 0.5, "divider_ratio": 1.0, "kpa_per_m": 9.81
+  },
+  "ph": {"calibrated": false, "points": [[2.11, 9.18], [2.50, 7.00], [3.04, 4.00]]},
+  "tds": {"calibrated": false, "temp_coeff": 0.02, "k": 0.5},
+  "turbidity": {"calibrated": false, "points": [[0.5, 1000.0], [4.0, 0.0]]}
+}

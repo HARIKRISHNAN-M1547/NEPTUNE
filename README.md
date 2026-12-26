@@ -49,7 +49,10 @@ in `docs/`.
 ## Repository layout
 
 ```
-common/     thruster_mixer.py + thrusters.json: 8-thruster layout and mixing (shared)
+common/     thruster_mixer.py + thrusters.json (8-thruster layout and mixing), esp32_protocol.py (Pi-ESP32 serial protocol)
+pi/         rov_bridge.py (runs on the Raspberry Pi), esp32_link.py, calibration.py + calibration.json,
+            imu_wit.py, thruster_bench.py (spin one thruster at low power, props removed)
+firmware/   neptune_esp32/ (ESP32-S3 sketch + protocol.h, safety.h), test/ (C++ tests on the PC)
 topside/    laptop application: main.py (GUI), neptune_link.py (control link),
             neptune_video.py (video receiver)
 tools/      fake_rov_server.py   pretends to be the ROV for testing
@@ -57,11 +60,10 @@ tools/      fake_rov_server.py   pretends to be the ROV for testing
             prepare_dataset.py   builds the crack-training dataset
             preview_labels.py    draws dataset boxes per class id
             test_model.py        try the trained detector on a webcam, video or photos
-tests/      test_thruster_mixer.py
+            fake_esp32.py        pretends to be the ESP32 for testing the Pi bridge
+tests/      unit and end-to-end tests; run everything with:  python tests/run_all.py
 training/   train_crack_detector.ipynb   Google Colab notebook for the crack model
 docs/       INTERFACE.md, CRACK_MODEL.md, TRAINING_LOG.md, block diagrams and guide (PDF)
-pi/         (planned) program for the Raspberry Pi
-firmware/   (planned) ESP32-S3 firmware
 data/       datasets and zips   (git-ignored, create it yourself)
 models/     trained weights     (git-ignored)
 ```
@@ -94,6 +96,18 @@ data and no network, and `--host` / `--port` to connect to a real vehicle (for e
 
 The GUI writes `neptune_log.db` and `neptune_snapshots/` into the folder you run it
 from; both are git-ignored.
+
+### Try the Raspberry Pi bridge without hardware
+
+```bash
+python tools/fake_esp32.py                                        # the ESP32 stand-in
+python pi/rov_bridge.py --esp32-port socket://127.0.0.1:5770      # replaces fake_rov_server.py
+python tools/video_sender.py                                      # (optional) video
+python topside/main.py                                            # GUI, same as before
+```
+On the real vehicle: `python pi/rov_bridge.py --esp32-port /dev/ttyACM0 --max-output 30`
+(see `docs/PI_SETUP.md` and `docs/ESP32_PROTOCOL.md`). The ESP32 firmware and the Pi setup are
+**not yet tested on real hardware**.
 
 ### Controls
 
@@ -214,8 +228,8 @@ PCA9685 PWM driver and eight 12 V thrusters (4 horizontal at 45 degrees, 4 verti
 - [x] Baseline crack detector trained (YOLOv9s): finds cracks in 97 % of cracked test images, 0 false alarms on crack-free test images
 - [ ] Test the detector on own wall photos and underwater tank images, then improve it (labels, image size, more data)
 - [ ] Pi camera sender (same video protocol)
-- [ ] Real Raspberry Pi bridge program
-- [ ] ESP32 firmware and bench bring-up
+- [x] Pi bridge, Pi-ESP32 protocol, fake ESP32, bench tool, firmware sketch (tested on a PC only)
+- [ ] Test the bridge on the real Pi, flash and bench-test the ESP32 firmware
 - [ ] Dry integration, hull sealing, tank trials
 - [ ] Dam trials, SLAM and ML tuning
 
