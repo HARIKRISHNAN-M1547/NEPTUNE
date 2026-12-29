@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="test">
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+
+    <!-- water below height 0, air above -->
+    <plugin filename="gz-sim-buoyancy-system" name="gz::sim::systems::Buoyancy">
+      <graded_buoyancy>
+        <default_density>1000</default_density>
+        <density_change>
+          <above_depth>0</above_depth>
+          <density>1</density>
+        </density_change>
+      </graded_buoyancy>
+    </plugin>
+
+    <light type="directional" name="sun">
+      <direction>-0.5 0.2 -1</direction>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+    </light>
+
+    <model name="rov">
+      <pose>0 0 -2 0 0 0</pose>
+      <link name="body">
+        <inertial>
+          <pose>0 0 -0.03 0 0 0</pose>
+          <mass>37</mass>
+          <inertia>
+            <ixx>0.55</ixx><iyy>0.82</iyy><izz>0.98</izz>
+            <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+          </inertia>
+        </inertial>
+        <collision name="shape">
+          <geometry><box><size>0.45 0.34 0.25</size></box></geometry>
+        </collision>
+        <visual name="look">
+          <geometry><box><size>0.45 0.34 0.25</size></box></geometry>
+          <material>
+            <ambient>1 0.6 0 1</ambient>
+            <diffuse>1 0.6 0 1</diffuse>
+          </material>
+        </visual>
+      </link>
+
+      <!-- water resistance -->
+      <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+        <link_name>body</link_name>
+        <xU>-20</xU><yV>-30</yV><zW>-40</zW>
+        <kP>-5</kP><mQ>-5</mQ><nR>-5</nR>
+      </plugin>
+    </model>
+  </world>
+</sdf>

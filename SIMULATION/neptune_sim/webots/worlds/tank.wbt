@@ -1,0 +1,60 @@
+#VRML_SIM R2027a utf8
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2027a/projects/objects/floors/protos/RectangleArena.proto"
+
+WorldInfo {
+}
+Viewpoint {
+  orientation -0.4218488373811946 0.7428989048824687 -0.5197545339143882 4.359693225998358
+  position 137.44812851433358 -370.9340094273372 -6056.734960447182
+  follow "robot"
+}
+Robot {
+  translation 3.587826470822084e-17 1.0588181154872193e-16 0.06607597551187411
+  rotation -0.572147022400183 0.11167865286798681 0.8125119465289087 3.6975684536547385e-17
+  children [
+    Transform {
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.45 0.5 0.55
+            roughness 0.5
+            metalness 0.3
+          }
+          geometry Mesh {
+            url [
+              "../../cad/neptune_rov.dae"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+  boundingObject Box {
+    size 0.65 0.58 0.14
+  }
+  physics Physics {
+    density -1
+    mass 10
+    damping Damping {
+      linear 0.5
+      angular 0.5
+    }
+  }
+  linearVelocity 4.157279063242945e-18 -1.6472494765972037e-17 1.913807724056762e-07
+  angularVelocity -3.3399295044686254e-17 1.1288756945051178e-16 -7.235930723318758e-18
+}
+DirectionalLight {
+  direction 0 -1 0
+  intensity 6
+}
+Background {
+  skyColor [
+    0.05 0.16 0.24
+  ]
+}
+Fog {
+  color 0.02 0.08 0.13
+}
+RectangleArena {
+}
