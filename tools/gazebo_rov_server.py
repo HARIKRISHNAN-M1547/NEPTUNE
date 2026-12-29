@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Connects the NEPTUNE GUI to the Gazebo model.
+Keep this next to fake_rov_server.py (it reuses its network code and failsafe).
+Run inside Ubuntu (WSL), with Gazebo already playing neptune.sdf."""
+import asyncio
+import importlib
+import math
+import sys
+import time
+
+from fake_rov_server import FakeRov, Server
+
+MAX_THRUST_N = 10.0                              # thrust at 100 % power
+JOINTS = ["h_fl", "h_fr", "h_rl", "h_rr",        # t1..t4, same order as thrusters.json
+          "v_fl", "v_fr", "v_rl", "v_rr"]        # t5..t8
+POSE_TOPIC = "/world/test/dynamic_pose/info"
+
+
+def load_gz():
+    """Python module names differ between Gazebo releases."""
+    for t, m in (("", ""), ("14", "11"), ("13", "10"), ("12", "9")):
+        try:
+            Node = importlib.import_module(f"gz.transport{t}").Node
+            Double = importlib.import_module(f"gz.msgs{m}.double_pb2").Double
+            Pose_V = importlib.import_module(f"gz.msgs{m}.pose_v_pb2").Pose_V
+            return Node, Double, Pose_V
+        except ImportError:
+            continue
+    sys.exit("Gazebo Python modules not found. Run:  gz sim --versions  and send me the result.")
+
+
+Node, Double, Pose_V = load_gz()
+
+
+class GazeboRov(FakeRov):
+    def __init__(self):
+        super().__init__()
+        self.node = Node()
+        self.pubs = [self.node.advertise(f"/model/neptune/joint/{j}_joint/cmd_thrust", Double)
+                     for j in JOINTS]
+        self.pose = None          # (time, x, y, z, roll, pitch, yaw)
+        self.rate = (0.0, 0.0, 0.0)
+        if not self.node.subscribe(Pose_V, POSE_TOPIC, self.on_pose):
+            sys.exit("could not subscribe to the Gazebo pose topic")
+
+    def on_pose(self, msg):
+        for p in msg.pose:
+            if p.name != "neptune":
+                continue
+            q = p.orientation
+            roll = math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
+            pitch = math.asin(max(-1.0, min(1.0, 2 * (q.w * q.y - q.z * q.x))))
+            yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+            # Gazebo is x forward, y left, z up. The GUI uses x forward, y right, z down.
+            new = (time.monotonic(), p.position.x, -p.position.y, p.position.z,
+                   math.degrees(roll), -math.degrees(pitch), -math.degrees(yaw))
+            old = self.pose
+            if old is None:
+                self.pose = new
+            elif new[0] - old[0] >= 0.05:
+                dt = new[0] - old[0]
+                self.rate = tuple(((new[i] - old[i] + 180) % 360 - 180) / dt for i in (4, 5, 6))
+                self.pose = new
+
+    def step(self, dt):
+        super().step(dt)                         # commands, failsafe, smoothing
+        for i, pub in enumerate(self.pubs):
+            msg = Double()
+            msg.data = self.thr[f"t{i + 1}"] / 100.0 * MAX_THRUST_N
+            pub.publish(msg)
+
+    def telemetry(self):
+        pkt = super().telemetry()                # water and battery stay made-up
+        del pkt["range"]                         # no walls in this world yet
+        if self.pose is None or time.monotonic() - self.pose[0] > 1.0:
+            for k in ("imu", "depth", "slam"):   # no data from Gazebo: show as stale
+                del pkt[k]
+            return pkt
+        _, x, y, z, roll, pitch, yaw = self.pose
+        d = max(0.0, -z)
+        r, p = math.radians(roll), math.radians(pitch)
+        pkt["imu"] = {"roll": roll, "pitch": pitch, "yaw": yaw % 360,
+                      "ax": -math.sin(p), "ay": math.sin(r) * math.cos(p),
+                      "az": math.cos(r) * math.cos(p),
+                      "gx": self.rate[0], "gy": self.rate[1], "gz": self.rate[2]}
+        pkt["depth"] = {"depth_m": d, "pressure_kpa": d * 9.81, "volts": 0.5 + d / 20 * 4}
+        pkt["water"]["temp_c"] = 28.0 - d * 0.3
+        pkt["slam"] = {"state": "TRACKING", "x": x, "y": y, "z": -d}
+        return pkt
+
+    def detections(self):
+        return []
+
+
+async def main():
+    srv = Server([])
+    srv.rov = GazeboRov()
+    server = await asyncio.start_server(srv.handle, "0.0.0.0", 5760, limit=65536)
+    ticker = asyncio.create_task(srv.ticker())
+    print("Gazebo ROV listening on port 5760. In the GUI connect to 127.0.0.1")
+    async with server:
+        await server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nstopped")
