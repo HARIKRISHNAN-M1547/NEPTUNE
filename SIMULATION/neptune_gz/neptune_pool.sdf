@@ -1,0 +1,178 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="test">
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-buoyancy-system" name="gz::sim::systems::Buoyancy">
+      <graded_buoyancy><default_density>1000</default_density>
+        <density_change><above_depth>0</above_depth><density>1</density></density_change>
+      </graded_buoyancy>
+    </plugin>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors"><render_engine>ogre2</render_engine></plugin>
+    <scene><ambient>0.6 0.7 0.75 1</ambient><background>0.05 0.25 0.35 1</background><grid>false</grid></scene>
+    <light type="directional" name="fill"><direction>0.6 -0.2 -1</direction><diffuse>0.6 0.6 0.6 1</diffuse></light>
+    <light type="directional" name="sun"><direction>-0.5 0.2 -1</direction><diffuse>0.9 0.9 0.9 1</diffuse></light>
+    <model name="pool"><static>true</static>
+<link name="floor"><pose>0 0 -4.1 0 0 0</pose><visual name="v"><geometry><box><size>8 5 0.2</size></box></geometry><material><ambient>0.25 0.45 0.5 1</ambient><diffuse>0.25 0.45 0.5 1</diffuse></material></visual><collision name="c"><geometry><box><size>8 5 0.2</size></box></geometry></collision></link>
+<link name="front"><pose>4 0 -2 0 0 0</pose><visual name="v"><geometry><box><size>0.2 5 4</size></box></geometry><material><ambient>0.45 0.7 0.75 1</ambient><diffuse>0.45 0.7 0.75 1</diffuse></material></visual><collision name="c"><geometry><box><size>0.2 5 4</size></box></geometry></collision></link>
+<link name="back"><pose>-4 0 -2 0 0 0</pose><visual name="v"><geometry><box><size>0.2 5 4</size></box></geometry><material><ambient>0.45 0.7 0.75 1</ambient><diffuse>0.45 0.7 0.75 1</diffuse></material></visual><collision name="c"><geometry><box><size>0.2 5 4</size></box></geometry></collision></link>
+<link name="left"><pose>0 2.5 -2 0 0 0</pose><visual name="v"><geometry><box><size>8 0.2 4</size></box></geometry><material><ambient>0.45 0.7 0.75 1</ambient><diffuse>0.45 0.7 0.75 1</diffuse></material></visual><collision name="c"><geometry><box><size>8 0.2 4</size></box></geometry></collision></link>
+<link name="right"><pose>0 -2.5 -2 0 0 0</pose><visual name="v"><geometry><box><size>8 0.2 4</size></box></geometry><material><ambient>0.45 0.7 0.75 1</ambient><diffuse>0.45 0.7 0.75 1</diffuse></material></visual><collision name="c"><geometry><box><size>8 0.2 4</size></box></geometry></collision></link>
+<link name="crack0"><pose>3.895 -0.4 -0.8999999999999999 -0.464 0 0</pose><visual name="v"><geometry><box><size>0.01 0.234 0.018</size></box></geometry><material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material></visual></link>
+<link name="crack1"><pose>3.895 -0.21 -0.925 0.271 0 0</pose><visual name="v"><geometry><box><size>0.01 0.197 0.018</size></box></geometry><material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material></visual></link>
+<link name="crack2"><pose>3.895 -0.049999999999999996 -0.99 -0.91 0 0</pose><visual name="v"><geometry><box><size>0.01 0.238 0.018</size></box></geometry><material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material></visual></link>
+<link name="crack3"><pose>3.895 0.12 -1.065 0.149 0 0</pose><visual name="v"><geometry><box><size>0.01 0.212 0.018</size></box></geometry><material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material></visual></link>
+<link name="crack4"><pose>3.895 0.275 -1.125 -0.938 0 0</pose><visual name="v"><geometry><box><size>0.01 0.196 0.018</size></box></geometry><material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material></visual></link>
+<link name="crack5"><pose>3.895 0.44000000000000006 -1.21 -0.091 0 0</pose><visual name="v"><geometry><box><size>0.01 0.231 0.018</size></box></geometry><material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material></visual></link>
+</model>
+    <model name="neptune">
+      <pose>0 0 -1 0 0 0</pose>
+      <link name="body">
+        <inertial><pose>0 0 -0.02 0 0 0</pose><mass>7.85</mass>
+          <inertia><ixx>0.08</ixx><iyy>0.12</iyy><izz>0.18</izz></inertia></inertial>
+        <collision name="float"><pose>0 0 0.02 0 0 0</pose>
+          <geometry><box><size>0.40 0.30 0.068</size></box></geometry></collision>
+        <visual name="look"><geometry><mesh><uri>body.stl</uri></mesh></geometry>
+          <material><ambient>1 0.6 0 1</ambient><diffuse>1 0.6 0 1</diffuse></material></visual>
+      <sensor name="camera" type="camera"><pose>0.29 0 0 0 0 0</pose><topic>/neptune/camera</topic>
+          <update_rate>5</update_rate><always_on>true</always_on>
+          <camera><horizontal_fov>1.4</horizontal_fov><image><width>640</width><height>360</height></image>
+          <clip><near>0.05</near><far>30</far></clip></camera></sensor>
+      </link>
+      <link name="h_fr">
+        <pose>0.200 -0.191 -0.006 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>h_fr.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="h_fr_joint" type="revolute">
+        <parent>body</parent><child>h_fr</child>
+        <axis><xyz>0.7071 0.7071 0</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>h_fr_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="h_fl">
+        <pose>0.203 0.194 -0.006 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>h_fl.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="h_fl_joint" type="revolute">
+        <parent>body</parent><child>h_fl</child>
+        <axis><xyz>0.7071 -0.7071 0</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>h_fl_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="h_rl">
+        <pose>-0.200 0.191 -0.006 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>h_rl.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="h_rl_joint" type="revolute">
+        <parent>body</parent><child>h_rl</child>
+        <axis><xyz>0.7071 0.7071 0</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>h_rl_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="h_rr">
+        <pose>-0.203 -0.194 -0.006 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>h_rr.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="h_rr_joint" type="revolute">
+        <parent>body</parent><child>h_rr</child>
+        <axis><xyz>0.7071 -0.7071 0</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>h_rr_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="v_fr">
+        <pose>0.101 -0.128 0.033 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>v_fr.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="v_fr_joint" type="revolute">
+        <parent>body</parent><child>v_fr</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>v_fr_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="v_fl">
+        <pose>0.098 0.125 0.033 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>v_fl.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="v_fl_joint" type="revolute">
+        <parent>body</parent><child>v_fl</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>v_fl_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="v_rl">
+        <pose>-0.089 0.132 0.033 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>v_rl.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="v_rl_joint" type="revolute">
+        <parent>body</parent><child>v_rl</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>v_rl_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <link name="v_rr">
+        <pose>-0.089 -0.128 0.033 0 0 0</pose>
+        <inertial><mass>0.02</mass><inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz></inertia></inertial>
+        <visual name="v"><geometry><mesh><uri>v_rr.stl</uri></mesh></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material></visual>
+      </link>
+      <joint name="v_rr_joint" type="revolute">
+        <parent>body</parent><child>v_rr</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>neptune</namespace><joint_name>v_rr_joint</joint_name>
+        <fluid_density>1000</fluid_density><propeller_diameter>0.068</propeller_diameter>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <max_thrust_cmd>20</max_thrust_cmd><min_thrust_cmd>-20</min_thrust_cmd>
+      </plugin>
+      <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+        <link_name>body</link_name>
+        <xU>-6</xU><yV>-8</yV><zW>-12</zW><kP>-1</kP><mQ>-1.5</mQ><nR>-1</nR>
+        <xUabsU>-18</xUabsU><yVabsV>-25</yVabsV><zWabsW>-35</zWabsW>
+      </plugin>
+    </model>
+  </world>
+</sdf>

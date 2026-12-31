@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Connects the NEPTUNE GUI to the Gazebo model.
 Keep this next to fake_rov_server.py (it reuses its network code and failsafe).
-Run inside Ubuntu (WSL), with Gazebo already playing neptune.sdf."""
+Run inside Ubuntu (WSL), with Gazebo already playing neptune_pool.sdf.
+Control and telemetry on port 5760, camera video on port 5761."""
 import asyncio
 import importlib
+import io
 import math
+import struct
 import sys
 import time
 
@@ -14,6 +17,22 @@ MAX_THRUST_N = 10.0                              # thrust at 100 % power
 JOINTS = ["h_fl", "h_fr", "h_rl", "h_rr",        # t1..t4, same order as thrusters.json
           "v_fl", "v_fr", "v_rl", "v_rr"]        # t5..t8
 POSE_TOPIC = "/world/test/dynamic_pose/info"
+CAMERA_TOPIC = "/neptune/camera"
+POOL_X, POOL_Y = 3.9, 2.4                        # inner wall faces in neptune_pool.sdf
+
+try:
+    from PIL import Image as PILImage
+except ImportError:
+    sys.exit("Pillow is missing. Run:  sudo apt install python3-pil")
+
+
+def wall_distance(x, y, angle):
+    """Distance from (x, y) to the pool wall in the given direction (Gazebo frame)."""
+    hits = []
+    for pos, step, limit in ((x, math.cos(angle), POOL_X), (y, math.sin(angle), POOL_Y)):
+        if abs(step) > 1e-6:
+            hits.append((math.copysign(limit, step) - pos) / step)
+    return max(0.0, min(hits))
 
 
 def load_gz():
@@ -23,13 +42,14 @@ def load_gz():
             Node = importlib.import_module(f"gz.transport{t}").Node
             Double = importlib.import_module(f"gz.msgs{m}.double_pb2").Double
             Pose_V = importlib.import_module(f"gz.msgs{m}.pose_v_pb2").Pose_V
-            return Node, Double, Pose_V
+            Image = importlib.import_module(f"gz.msgs{m}.image_pb2").Image
+            return Node, Double, Pose_V, Image
         except ImportError:
             continue
     sys.exit("Gazebo Python modules not found. Run:  gz sim --versions  and send me the result.")
 
 
-Node, Double, Pose_V = load_gz()
+Node, Double, Pose_V, Image = load_gz()
 
 
 class GazeboRov(FakeRov):
@@ -42,6 +62,11 @@ class GazeboRov(FakeRov):
         self.rate = (0.0, 0.0, 0.0)
         if not self.node.subscribe(Pose_V, POSE_TOPIC, self.on_pose):
             sys.exit("could not subscribe to the Gazebo pose topic")
+        self.frame = (0, None)    # (sequence number, latest camera message)
+        self.node.subscribe(Image, CAMERA_TOPIC, self.on_image)
+
+    def on_image(self, msg):
+        self.frame = (self.frame[0] + 1, msg)
 
     def on_pose(self, msg):
         for p in msg.pose:
@@ -71,9 +96,8 @@ class GazeboRov(FakeRov):
 
     def telemetry(self):
         pkt = super().telemetry()                # water and battery stay made-up
-        del pkt["range"]                         # no walls in this world yet
         if self.pose is None or time.monotonic() - self.pose[0] > 1.0:
-            for k in ("imu", "depth", "slam"):   # no data from Gazebo: show as stale
+            for k in ("imu", "depth", "slam", "range"):   # no data from Gazebo: show as stale
                 del pkt[k]
             return pkt
         _, x, y, z, roll, pitch, yaw = self.pose
@@ -86,19 +110,43 @@ class GazeboRov(FakeRov):
         pkt["depth"] = {"depth_m": d, "pressure_kpa": d * 9.81, "volts": 0.5 + d / 20 * 4}
         pkt["water"]["temp_c"] = 28.0 - d * 0.3
         pkt["slam"] = {"state": "TRACKING", "x": x, "y": y, "z": -d}
+        gy, heading = -y, math.radians(-yaw)     # back to Gazebo's frame
+        pkt["range"] = {"left_m": wall_distance(x, gy, heading + math.pi / 2),
+                        "right_m": wall_distance(x, gy, heading - math.pi / 2)}
         return pkt
 
     def detections(self):
         return []
 
 
+async def send_video(rov, writer):
+    last = 0
+    try:
+        while True:
+            await asyncio.sleep(0.05)
+            seq, msg = rov.frame
+            if seq == last:
+                continue
+            last = seq
+            out = io.BytesIO()
+            PILImage.frombytes("RGB", (msg.width, msg.height), msg.data).save(out, "JPEG", quality=75)
+            jpg = out.getvalue()
+            writer.write(struct.pack(">4sII", b"NEPV", seq % 2**32, len(jpg)) + jpg)
+            await writer.drain()
+    except ConnectionError:
+        pass
+    finally:
+        writer.close()
+
+
 async def main():
     srv = Server([])
     srv.rov = GazeboRov()
     server = await asyncio.start_server(srv.handle, "0.0.0.0", 5760, limit=65536)
+    video = await asyncio.start_server(lambda r, w: send_video(srv.rov, w), "0.0.0.0", 5761)
     ticker = asyncio.create_task(srv.ticker())
     print("Gazebo ROV listening on port 5760. In the GUI connect to 127.0.0.1")
-    async with server:
+    async with server, video:
         await server.serve_forever()
 
 
