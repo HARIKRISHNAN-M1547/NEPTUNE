@@ -2,10 +2,12 @@
 """Connects the NEPTUNE GUI to the Gazebo model.
 Keep this next to fake_rov_server.py (it reuses its network code and failsafe).
 Run inside Ubuntu (WSL), with Gazebo already playing neptune_pool.sdf.
-Control and telemetry on port 5760, camera video on port 5761."""
+Control and telemetry on port 5760, camera video on port 5761,
+crack boxes from crack_detector.py on port 5762."""
 import asyncio
 import importlib
 import io
+import json
 import math
 import struct
 import sys
@@ -64,6 +66,7 @@ class GazeboRov(FakeRov):
             sys.exit("could not subscribe to the Gazebo pose topic")
         self.frame = (0, None)    # (sequence number, latest camera message)
         self.node.subscribe(Image, CAMERA_TOPIC, self.on_image)
+        self.dets = (0.0, [])     # (time received, boxes from crack_detector.py)
 
     def on_image(self, msg):
         self.frame = (self.frame[0] + 1, msg)
@@ -116,7 +119,8 @@ class GazeboRov(FakeRov):
         return pkt
 
     def detections(self):
-        return []
+        t, boxes = self.dets
+        return boxes if time.monotonic() - t < 2.0 else []   # drop old boxes
 
 
 async def send_video(rov, writer):
@@ -139,14 +143,28 @@ async def send_video(rov, writer):
         writer.close()
 
 
+async def receive_detections(rov, reader, writer):
+    try:
+        while line := await reader.readline():
+            try:
+                rov.dets = (time.monotonic(), json.loads(line))
+            except ValueError:
+                pass
+    except ConnectionError:
+        pass
+    finally:
+        writer.close()
+
+
 async def main():
     srv = Server([])
     srv.rov = GazeboRov()
     server = await asyncio.start_server(srv.handle, "0.0.0.0", 5760, limit=65536)
     video = await asyncio.start_server(lambda r, w: send_video(srv.rov, w), "0.0.0.0", 5761)
+    boxes = await asyncio.start_server(lambda r, w: receive_detections(srv.rov, r, w), "0.0.0.0", 5762)
     ticker = asyncio.create_task(srv.ticker())
     print("Gazebo ROV listening on port 5760. In the GUI connect to 127.0.0.1")
-    async with server, video:
+    async with server, video, boxes:
         await server.serve_forever()
 
 
