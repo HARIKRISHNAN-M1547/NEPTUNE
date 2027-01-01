@@ -15,7 +15,7 @@ import time
 
 from fake_rov_server import FakeRov, Server
 
-MAX_THRUST_N = 10.0                              # thrust at 100 % power
+MAX_THRUST_N = 5.0                               # thrust at 100 % power
 JOINTS = ["h_fl", "h_fr", "h_rl", "h_rr",        # t1..t4, same order as thrusters.json
           "v_fl", "v_fr", "v_rl", "v_rr"]        # t5..t8
 POSE_TOPIC = "/world/test/dynamic_pose/info"
@@ -112,6 +112,7 @@ class GazeboRov(FakeRov):
                       "gx": self.rate[0], "gy": self.rate[1], "gz": self.rate[2]}
         pkt["depth"] = {"depth_m": d, "pressure_kpa": d * 9.81, "volts": 0.5 + d / 20 * 4}
         pkt["water"]["temp_c"] = 28.0 - d * 0.3
+        pkt["battery"]["v"] += 4.0   # 4S pack
         pkt["slam"] = {"state": "TRACKING", "x": x, "y": y, "z": -d}
         gy, heading = -y, math.radians(-yaw)     # back to Gazebo's frame
         pkt["range"] = {"left_m": wall_distance(x, gy, heading + math.pi / 2),

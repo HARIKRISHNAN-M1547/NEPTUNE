@@ -37,7 +37,7 @@
           <material><ambient>1 0.6 0 1</ambient><diffuse>1 0.6 0 1</diffuse></material></visual>
       <sensor name="camera" type="camera"><pose>0.29 0 0 0 0 0</pose><topic>/neptune/camera</topic>
           <update_rate>5</update_rate><always_on>true</always_on>
-          <camera><horizontal_fov>1.4</horizontal_fov><image><width>640</width><height>360</height></image>
+          <camera><horizontal_fov>2.094</horizontal_fov><image><width>640</width><height>360</height></image>
           <clip><near>0.05</near><far>30</far></clip></camera></sensor>
       </link>
       <link name="h_fr">
