@@ -13,6 +13,19 @@ from PIL import Image
 from ultralytics import YOLO
 
 MIN_CONF = 0.4
+IMAGE_SIZE = 640          # larger than the usual 640 so that small, far cracks are seen
+DARK_FILTER = True        # SIMULATION ONLY: drop boxes that contain no dark line (rocks)
+
+
+def has_dark_line(image, box):
+    """True if part of the box is much darker than the rest, as a crack is."""
+    pixels = sorted(image.crop([int(v) for v in box]).convert("L").getdata())
+    if not pixels:
+        return False
+    limit = 0.6 * pixels[len(pixels) // 2]
+    return sum(p < limit for p in pixels) >= 0.02 * len(pixels)
+
+
 model = YOLO(str(Path(__file__).with_name("best.pt")))
 latest = [None]                                  # newest JPEG only, so no lag builds up
 
@@ -39,8 +52,10 @@ while True:
         time.sleep(0.05)
         continue
     shown = jpg
-    result = model.predict(Image.open(io.BytesIO(jpg)), conf=MIN_CONF, verbose=False)[0]
+    image = Image.open(io.BytesIO(jpg)).convert("RGB")
+    result = model.predict(image, conf=MIN_CONF, imgsz=IMAGE_SIZE, verbose=False)[0]
     boxes = [{"cls": result.names[int(b.cls)], "conf": float(b.conf),
-              "box": b.xyxyn[0].tolist()} for b in result.boxes]
+              "box": b.xyxyn[0].tolist()} for b in result.boxes
+             if not DARK_FILTER or has_dark_line(image, b.xyxy[0].tolist())]
     out.sendall((json.dumps(boxes) + "\n").encode())
     print(f"cracks: {len(boxes)}  " + " ".join(f"{b['conf']:.2f}" for b in boxes), end="   \r")
