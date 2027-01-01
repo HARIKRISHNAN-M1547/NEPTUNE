@@ -102,7 +102,7 @@ class Model:
 
 async def handle(reader, writer, model: Model):
     print("pi connected", flush=True)
-    writer.write(P.build_boot("fake-0.1"))
+    await asyncio.sleep(0.3); writer.write(P.build_boot("fake-0.1"))
     t_conn = time.monotonic()
 
     async def sender():

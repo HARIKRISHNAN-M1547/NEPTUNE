@@ -28,6 +28,7 @@ def run(name, cmd, cwd=ROOT, timeout=400):
         print(tail)
 
 
+run("depth hold", [PY, "tests/test_depth_hold.py"])
 run("thruster mixer", [PY, "tests/test_thruster_mixer.py"])
 run("serial protocol (Python)", [PY, "tests/test_esp32_protocol.py"])
 run("calibration", [PY, "tests/test_calibration.py"])

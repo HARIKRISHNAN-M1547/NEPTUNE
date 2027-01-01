@@ -13,6 +13,8 @@ WHAT IT DOES
     (common/thruster_mixer.py) and sends the 8 thruster values to the ESP32 20 times a second
   - FAILSAFE: no control message from the GUI for 1.0 s -> thrusters zero, disarmed, event sent
   - arms the ESP32 only while GUI control messages are arriving
+  - DEPTH HOLD: while ASCEND / DESCEND are not pressed, the vertical thrusters keep the current depth
+    (pressure sensor). Off on failsafe, at 0 % power, on a sensor fault, or with --no-depth-hold
   - converts the ESP32's raw ADC counts to depth / pH / TDS / turbidity (pi/calibration.json)
   - reads the IMU if --imu-port is given
   - sends telemetry 5 times a second, forwards ESP32 events, reports ESP32 / ADS1115 problems
@@ -38,6 +40,7 @@ sys.path.insert(0, str(HERE.parent / "common"))
 sys.path.insert(0, str(HERE))
 import esp32_protocol as P  # noqa: E402
 from calibration import Calibration  # noqa: E402
+from depth_hold import DepthHold  # noqa: E402
 from thruster_mixer import COMMAND_WRENCH, Mixer, load_geometry  # noqa: E402
 
 FAILSAFE_S = 1.0
@@ -55,6 +58,9 @@ class Bridge:
             sys.exit(f"the thruster geometry has {self.mixer.n} thrusters, the protocol needs {P.N_THRUSTERS}")
         self.cal = Calibration.from_file(args.calibration)
         self.cap = max(0.0, min(100.0, args.max_output)) / 100.0
+        self.hold = DepthHold()
+        self.hold_enabled = not args.no_depth_hold
+        self._holding = False
         self.link = None
         self.imu = None
         self.t0 = time.monotonic()
@@ -113,9 +119,38 @@ class Bridge:
         power = self.power if active else 0
         thrust_cmd = "STOP" if cmd.startswith("ACT_") else cmd          # actuator: not supported yet
         out = self.mixer.outputs(thrust_cmd, power)
-        self.outputs = [out[f"t{i + 1}"] * self.cap for i in range(P.N_THRUSTERS)] if active else [0.0] * P.N_THRUSTERS
+        values = [out[f"t{i + 1}"] for i in range(P.N_THRUSTERS)]
+        extra = self.depth_hold_percent(active, cmd, power, now)
+        for i in range(4, P.N_THRUSTERS):                                # t5..t8 are vertical
+            values[i] = max(-100.0, min(100.0, values[i] + extra))
+        self.outputs = [v * self.cap for v in values] if active else [0.0] * P.N_THRUSTERS
         if self.link:
             self.link.set_command([v * 10 for v in self.outputs], self.servo if active else 90, arm=active)
+
+    def depth_reading(self):
+        """Depth in metres, or None if the ESP32 / pressure sensor cannot be trusted."""
+        if not self.link or not self.link.esp_ok():
+            return None
+        tel = self.link.get_telemetry()
+        if not tel or tel["flags"] & (P.FLAG_ADS_FAULT | P.FLAG_PCA_FAULT):
+            return None
+        d = self.cal.depth(tel["adc"])
+        c = self.cal.cfg["pressure"]
+        if not c["v_min"] - 0.1 <= d["volts"] <= c["v_max"] + 0.1:       # broken or unplugged wire
+            return None
+        return d["depth_m"]
+
+    def depth_hold_percent(self, active, cmd, power, now):
+        depth = self.depth_reading() if self.hold_enabled else None
+        if not active or power <= 0 or cmd in ("ASCEND", "DESCEND") or depth is None:
+            self.hold.reset()
+            self._holding = False
+            return 0.0
+        extra = self.hold.update(depth, now)
+        if not self._holding:
+            self._holding = True
+            self.emit("info", f"Depth hold at {self.hold.target:.2f} m")
+        return extra
 
     # ------------------------------------------------------------------ supervision
     def supervise(self):
@@ -250,6 +285,7 @@ async def main():
     ap.add_argument("--calibration", default="", help="path to calibration.json (default: pi/calibration.json)")
     ap.add_argument("--thrusters", default="", help="path to thrusters.json (default: common/thrusters.json)")
     ap.add_argument("--max-output", type=float, default=100.0, help="limit for every thruster in percent (use 20-30 for first tests)")
+    ap.add_argument("--no-depth-hold", action="store_true", help="switch depth hold off")
     ap.add_argument("--zero-depth-at-start", action="store_true", help="vehicle is in AIR now: use the pressure reading as depth 0")
     args = ap.parse_args()
 
