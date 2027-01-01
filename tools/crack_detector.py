@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 from ultralytics import YOLO
 
-MIN_CONF = 0.25
+MIN_CONF = 0.4
 model = YOLO(str(Path(__file__).with_name("best.pt")))
 latest = [None]                                  # newest JPEG only, so no lag builds up
 

@@ -37,6 +37,18 @@ def wall_distance(x, y, angle):
     return max(0.0, min(hits))
 
 
+def water_model(x, y, z):
+    """Made-up demo readings that depend on position; not real water physics."""
+    d = max(0.0, -z)
+    near_floor = max(0.0, 1.0 - (z + 4.0) / 1.5)             # 0 up high, 1 on the floor
+    near_crack = max(0.0, 1.0 - math.dist((x, y, z), (3.9, 0.0, -1.0)) / 2.5)
+    t = time.monotonic()                                     # small sensor ripple
+    return {"temp_c": 28.0 - 0.8 * d + 0.05 * math.sin(0.5 * t),
+            "turbidity_ntu": 4.0 + 20.0 * near_floor ** 2 + 0.2 * math.sin(1.3 * t),
+            "tds_ppm": 180.0 + 8.0 * d + 1.0 * math.sin(0.7 * t),
+            "ph": 7.3 + 0.6 * near_crack + 0.02 * math.sin(0.9 * t)}
+
+
 def load_gz():
     """Python module names differ between Gazebo releases."""
     for t, m in (("", ""), ("14", "11"), ("13", "10"), ("12", "9")):
@@ -111,8 +123,8 @@ class GazeboRov(FakeRov):
                       "az": math.cos(r) * math.cos(p),
                       "gx": self.rate[0], "gy": self.rate[1], "gz": self.rate[2]}
         pkt["depth"] = {"depth_m": d, "pressure_kpa": d * 9.81, "volts": 0.5 + d / 20 * 4}
-        pkt["water"]["temp_c"] = 28.0 - d * 0.3
         pkt["battery"]["v"] += 4.0   # 4S pack
+        pkt["water"].update(water_model(x, y, z))
         pkt["slam"] = {"state": "TRACKING", "x": x, "y": y, "z": -d}
         gy, heading = -y, math.radians(-yaw)     # back to Gazebo's frame
         pkt["range"] = {"left_m": wall_distance(x, gy, heading + math.pi / 2),
